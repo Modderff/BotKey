@@ -1,10 +1,13 @@
+import os
+import threading
+from flask import Flask
 import telebot
 import requests
 import json
 from telebot.types import ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
 
 # Initialize bot with your token
-bot = telebot.TeleBot("8832652720:AAFRnKy4MDDPheLADhPzxCXj8lW7m6oqg_4")
+bot = telebot.TeleBot(os.environ["BOT_TOKEN"])
 
 # Create keyboard with buttons
 def create_main_keyboard():
@@ -108,7 +111,18 @@ def handle_get_key(message):
     except Exception as e:
         bot.send_message(message.chat.id, f"❌ Unexpected error: {str(e)}")
 
+# Render uchun kichik veb-server
+app = Flask(__name__)
+
+@app.route("/")
+def home():
+    return "OK"
+
+def run_web():
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
+
 # Start the bot
 if __name__ == "__main__":
+    threading.Thread(target=run_web, daemon=True).start()
     print("Bot is running...")
     bot.infinity_polling()
