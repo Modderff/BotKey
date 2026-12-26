@@ -1,128 +1,111 @@
 import os
 import threading
-from flask import Flask
-import telebot
+
 import requests
-import json
-from telebot.types import ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
+import telebot
+from flask import Flask
+from telebot.types import (ReplyKeyboardMarkup, ReplyKeyboardRemove,
+                           InlineKeyboardMarkup, InlineKeyboardButton)
 
-# Initialize bot with your token
 bot = telebot.TeleBot(os.environ["BOT_TOKEN"])
+CHANNEL = os.environ["CHANNEL"]  # masalan: @kanalim
+SITE = "https://modderff.netlify.app"
+KEY_URL = SITE + "/.netlify/functions/generate-key"
 
-# Create keyboard with buttons
-def create_main_keyboard():
-    keyboard = ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    visit_site = KeyboardButton('🌐 Visit Site')
-    get_key = KeyboardButton('🔑 GetAuth Key')
-    keyboard.add(visit_site, get_key)
-    return keyboard
 
-# Create inline keyboard for instant URL access
-def create_url_keyboard():
-    keyboard = InlineKeyboardMarkup()
-    url_button = InlineKeyboardButton("🌐 Open Website Now", url="https://modderff.netlify.app")
-    keyboard.add(url_button)
-    return keyboard
-
-# Start command handler
-@bot.message_handler(commands=['start'])
-def send_welcome(message):
-    welcome_text = """
-🔐 Secure Auth Key Bot
-
-Choose an option below:
-• 🌐 Visit Site - Open our website
-• 🔑 Get Secure Auth Key - Fetch your authentication key from the server
-
-What would you like to do?
-    """
-    bot.send_message(
-        message.chat.id,
-        welcome_text,
-        reply_markup=create_main_keyboard()
-    )
-
-# Handle button clicks
-@bot.message_handler(func=lambda message: True)
-def handle_all_messages(message):
-    if message.text == '🌐 Visit Site':
-        handle_visit_site(message)
-    elif message.text == '🔑 GetAuth Key':
-        handle_get_key(message)
-    else:
-        bot.send_message(
-            message.chat.id,
-            "Please use the buttons below to interact with the bot!",
-            reply_markup=create_main_keyboard()
-        )
-
-def handle_visit_site(message):
-    site_url = "https://modderff.netlify.app"
-    
-    # Send message with clickable button that opens the URL directly
-    bot.send_message(
-        message.chat.id,
-        "Click the button below to open the website instantly:",
-        reply_markup=create_url_keyboard()
-    )
-    
-
-def handle_get_key(message):
-    url = "https://modderff.netlify.app/.netlify/functions/generate-key"
-    
-    # Send typing action to show bot is working
-    bot.send_chat_action(message.chat.id, 'typing')
-    
+def is_subscribed(user_id):
     try:
-        # Send request to fetch key from API
-        response = requests.get(url, timeout=10)
-        response.raise_for_status()
-        
-        # Parse JSON response
-        data = response.json()
-        
-        # Format the response message
-        key_info = f"""
-🔑 **Secure Auth Key Retrieved**
-
-**Key:** `{data['key']}`
-**Generated At:** {data['generatedAt']}
-**Expires At:** {data['expiresAt']}
-
-*This key was fetched from the secure server*
-        """
-        
-        bot.send_message(
-            message.chat.id,
-            key_info,
-            parse_mode='Markdown'
-        )
-        
-    except requests.exceptions.Timeout:
-        bot.send_message(message.chat.id, "❌ Request timeout: Server took too long to respond")
-    except requests.exceptions.ConnectionError:
-        bot.send_message(message.chat.id, "❌ Connection error: Could not reach the server")
-    except requests.exceptions.HTTPError as e:
-        bot.send_message(message.chat.id, f"❌ Server error: {e.response.status_code}")
-    except json.JSONDecodeError:
-        bot.send_message(message.chat.id, "❌ Error: Invalid response format from server")
-    except KeyError as e:
-        bot.send_message(message.chat.id, f"❌ Error: Missing expected data in response")
+        member = bot.get_chat_member(CHANNEL, user_id)
+        return member.status in ("creator", "administrator", "member")
     except Exception as e:
-        bot.send_message(message.chat.id, f"❌ Unexpected error: {str(e)}")
+        print("Obunani tekshirishda xato:", e)
+        return False
 
-# Render uchun kichik veb-server
+
+def main_keyboard():
+    kb = ReplyKeyboardMarkup(resize_keyboard=True)
+    kb.add("🌐 Saytga o'tish", "🔑 Kalit olish")
+    return kb
+
+
+def subscribe_keyboard():
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton("📢 Kanalga obuna bo'lish",
+                                url="https://t.me/" + CHANNEL.lstrip("@")))
+    kb.add(InlineKeyboardButton("✅ Tekshirish", callback_data="check"))
+    return kb
+
+
+def ask_subscribe(chat_id):
+    bot.send_message(chat_id, "Botdan foydalanish uchun kanalimizga obuna bo'ling:",
+                     reply_markup=subscribe_keyboard())
+
+
+def welcome(chat_id):
+    bot.send_message(chat_id, "🔐 Kalit botiga xush kelibsiz!\nTugmani tanlang:",
+                     reply_markup=main_keyboard())
+
+
+@bot.callback_query_handler(func=lambda c: c.data == "check")
+def check(call):
+    if is_subscribed(call.from_user.id):
+        bot.answer_callback_query(call.id, "✅ Rahmat!")
+        welcome(call.message.chat.id)
+    else:
+        bot.answer_callback_query(call.id, "❌ Siz hali obuna bo'lmagansiz",
+                                  show_alert=True)
+
+
+def send_site(chat_id):
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton("🌐 Saytni ochish", url=SITE))
+    bot.send_message(chat_id, "Saytni ochish uchun bosing:", reply_markup=kb)
+
+
+def send_key(chat_id):
+    bot.send_chat_action(chat_id, "typing")
+    try:
+        r = requests.get(KEY_URL, timeout=10)
+        r.raise_for_status()
+        d = r.json()
+        bot.send_message(
+            chat_id,
+            f"🔑 Kalitingiz:\n\n<code>{d['key']}</code>\n\n"
+            f"Yaratilgan: {d['generatedAt']}\n"
+            f"Amal qilish muddati: {d['expiresAt']}",
+            parse_mode="HTML")
+    except Exception as e:
+        print("Kalit olishda xato:", e)
+        bot.send_message(chat_id, "❌ Kalitni olib bo'lmadi. Keyinroq urinib ko'ring.")
+
+
+@bot.message_handler(func=lambda m: True)
+def handle(m):
+    if m.chat.type != "private":
+        return
+    if not is_subscribed(m.from_user.id):
+        bot.send_message(m.chat.id, "🔒", reply_markup=ReplyKeyboardRemove())
+        ask_subscribe(m.chat.id)
+    elif m.text == "🌐 Saytga o'tish":
+        send_site(m.chat.id)
+    elif m.text == "🔑 Kalit olish":
+        send_key(m.chat.id)
+    else:
+        welcome(m.chat.id)
+
+
 app = Flask(__name__)
+
 
 @app.route("/")
 def home():
     return "OK"
 
+
 def run_web():
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
 
-# Start the bot
+
 if __name__ == "__main__":
     threading.Thread(target=run_web, daemon=True).start()
-    print("Bot is running...")
     bot.infinity_polling()
